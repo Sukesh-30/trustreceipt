@@ -1,0 +1,17 @@
+{
+  "name": "trustreceipt",
+  "version": "1.0.0",
+  "description": "QR-verifiable, tamper-proof shop invoices — DeFy27 Open Innovation, Team AVÈRION",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "author": "Sukesh M (Team AVÈRION)",
+  "license": "MIT",
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
