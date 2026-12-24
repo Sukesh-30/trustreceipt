@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verify invoice — TrustReceipt</title>
+<style>
+  * { box-sizing:border-box; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  body { margin:0; background:#f6f8fc; color:#14213d; display:grid; place-items:center; min-height:100vh; padding:20px; }
+  .card { background:#fff; border-radius:16px; padding:28px; max-width:480px; width:100%; box-shadow:0 4px 24px rgba(20,33,61,.12); }
+  .verdict { font-size:20px; font-weight:800; margin-bottom:4px; }
+  .ok { color:#15803d; } .bad { color:#dc2626; }
+  table { width:100%; border-collapse:collapse; margin:16px 0; }
+  td { padding:9px 4px; border-bottom:1px solid #e5eaf3; vertical-align:top; }
+  td:first-child { color:#64748b; width:38%; font-size:14px; }
+  .badge { display:inline-block; padding:3px 12px; border-radius:99px; font-size:12px; font-weight:700; text-transform:uppercase; }
+  .unpaid { background:#fef3c7; color:#92400e; } .paid { background:#dcfce7; color:#15803d; } .cancelled { background:#fee2e2; color:#dc2626; }
+  .hash { font-family:ui-monospace,monospace; font-size:11px; word-break:break-all; color:#475569; }
+  .muted { color:#64748b; font-size:14px; }
+</style>
+</head>
+<body>
+<div class="card" id="card"><p class="muted">Checking invoice…</p></div>
+<script>
+(async () => {
+  const id = location.pathname.split('/').pop();
+  const claimedHash = new URLSearchParams(location.search).get('h');
+  const card = document.getElementById('card');
+  const res = await fetch('/api/invoices/' + id);
+  if (!res.ok) {
+    card.innerHTML = '<div class="verdict bad">🚨 Invoice not found</div><p class="muted">This QR does not match any invoice issued through TrustReceipt.</p>';
+    return;
+  }
+  const inv = await res.json();
+  // The QR carries the hash from issue time. If the printed/shared copy was
+  // edited, its hash won't match the anchored original shown here.
+  const genuine = !claimedHash || claimedHash === inv.hash;
+  const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  card.innerHTML = `
+    <div class="verdict ${genuine ? 'ok' : 'bad'}">${genuine ? '✅ Genuine invoice' : '🚨 Edited copy — hash mismatch'}</div>
+    <p class="muted">${genuine
+      ? 'This matches the original invoice exactly as issued. No app or crypto wallet needed.'
+      : 'The copy you scanned does not match the anchored original below. Trust the details on this page, not the edited copy.'}</p>
+    <table>
+      <tr><td>Shop</td><td><strong>${esc(inv.shop)}</strong></td></tr>
+      <tr><td>Invoice no.</td><td>${esc(inv.invoiceNo)}</td></tr>
+      <tr><td>Amount</td><td><strong>₹${Number(inv.amount).toLocaleString('en-IN')}</strong></td></tr>
+      <tr><td>Date</td><td>${inv.date}</td></tr>
+      <tr><td>Items</td><td>${esc(inv.items)}</td></tr>
+      ${inv.customer ? `<tr><td>Customer</td><td>${esc(inv.customer)}</td></tr>` : ''}
+      <tr><td>Status</td><td><span class="badge ${inv.status}">${inv.status}</span></td></tr>
+      <tr><td>Issued</td><td>${new Date(inv.createdAt).toLocaleString('en-IN')}</td></tr>
+    </table>
+    <div class="muted">SHA-256 anchor (anchored on-chain in production):</div>
+    <div class="hash">${inv.hash}</div>
+    <p class="muted">Powered by TrustReceipt · DeFy'27 Open Innovation · Team AVÈRION</p>`;
+})();
+</script>
+</body>
+</html>

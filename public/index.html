@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrustReceipt — tamper-proof shop invoices</title>
+<style>
+  :root { --ink:#14213d; --accent:#2563eb; --ok:#15803d; --bad:#dc2626; --bg:#f6f8fc; --card:#fff; }
+  * { box-sizing:border-box; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  body { margin:0; background:var(--bg); color:var(--ink); }
+  header { background:var(--ink); color:#fff; padding:28px 20px; }
+  header h1 { margin:0 0 6px; font-size:28px; }
+  header p { margin:0; opacity:.85; max-width:720px; }
+  main { max-width:980px; margin:0 auto; padding:20px; display:grid; gap:20px; }
+  .card { background:var(--card); border-radius:14px; padding:20px; box-shadow:0 2px 10px rgba(20,33,61,.08); }
+  h2 { margin-top:0; font-size:19px; }
+  form { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  label { font-size:13px; font-weight:600; display:grid; gap:5px; }
+  input, textarea, select { padding:10px; border:1px solid #cbd5e1; border-radius:9px; font-size:15px; width:100%; }
+  .full { grid-column:1/-1; }
+  button { background:var(--accent); color:#fff; border:0; padding:11px 18px; border-radius:9px; font-size:15px; font-weight:600; cursor:pointer; }
+  button.ghost { background:#e2e8f0; color:var(--ink); }
+  button.small { padding:7px 12px; font-size:13px; }
+  .invoice { display:flex; gap:18px; flex-wrap:wrap; border-top:1px solid #e5eaf3; padding:16px 0; }
+  .invoice img { width:140px; height:140px; border:1px solid #e5eaf3; border-radius:10px; }
+  .badge { display:inline-block; padding:3px 10px; border-radius:99px; font-size:12px; font-weight:700; text-transform:uppercase; }
+  .unpaid { background:#fef3c7; color:#92400e; } .paid { background:#dcfce7; color:var(--ok); } .cancelled { background:#fee2e2; color:var(--bad); }
+  .hash { font-family:ui-monospace,monospace; font-size:11px; word-break:break-all; color:#475569; }
+  .muted { color:#64748b; font-size:14px; }
+  .result-ok { color:var(--ok); font-weight:700; } .result-bad { color:var(--bad); font-weight:700; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  @media (max-width:640px){ form{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+<header>
+  <h1>🧾 TrustReceipt</h1>
+  <p>Turn a small shop's ordinary invoice into a QR-verifiable, tamper-proof receipt. Scan the QR to confirm the original bill and its paid/unpaid status — any edited copy won't match.</p>
+</header>
+<main>
+  <section class="card">
+    <h2>1. Create an invoice</h2>
+    <form id="createForm">
+      <label>Shop name <input name="shop" required placeholder="Sri Mobiles, Chennai"></label>
+      <label>Invoice no. <input name="invoiceNo" required placeholder="INV-1001"></label>
+      <label>Amount (₹) <input name="amount" type="number" min="1" step="0.01" required placeholder="4999"></label>
+      <label>Date <input name="date" type="date" required></label>
+      <label class="full">Items <input name="items" required placeholder="Phone screen replacement + tempered glass"></label>
+      <label class="full">Customer (optional) <input name="customer" placeholder="Customer name"></label>
+      <div class="full"><button type="submit">Create invoice + QR</button></div>
+    </form>
+    <p class="muted" id="createMsg"></p>
+  </section>
+
+  <section class="card">
+    <h2>2. Or import from Excel / CSV</h2>
+    <p class="muted">Export your Excel sheet as CSV with header row: <code>shop,invoiceNo,amount,date,items,customer</code> — then paste or choose the file. (This is the RPA-style auto-fill step: a bot can drop the sheet here instead of typing each bill.)</p>
+    <textarea id="csvText" rows="4" placeholder="shop,invoiceNo,amount,date,items,customer&#10;Sri Mobiles,INV-1002,1499,2026-12-24,Charger cable,Arun"></textarea>
+    <div class="row">
+      <input type="file" id="csvFile" accept=".csv,text/csv" style="width:auto">
+      <button class="ghost" id="importBtn" type="button">Import CSV</button>
+      <span class="muted" id="importMsg"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>3. Your invoices — share the QR on WhatsApp</h2>
+    <div id="list"><p class="muted">No invoices yet. Create one above.</p></div>
+  </section>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+document.querySelector('[name=date]').value = new Date().toISOString().slice(0, 10);
+
+async function load() {
+  const invoices = await (await fetch('/api/invoices')).json();
+  if (!invoices.length) return;
+  $('#list').innerHTML = invoices.map(inv => `
+    <div class="invoice">
+      <img src="/api/invoices/${inv.id}/qr.png" alt="Verify QR">
+      <div style="flex:1;min-width:260px">
+        <strong>${esc(inv.shop)}</strong> · ${esc(inv.invoiceNo)}
+        <span class="badge ${inv.status}">${inv.status}</span><br>
+        ₹${Number(inv.amount).toLocaleString('en-IN')} · ${inv.date} · ${esc(inv.items)}
+        ${inv.customer ? '· ' + esc(inv.customer) : ''}<br>
+        <a href="/verify/${inv.id}?h=${inv.hash}" target="_blank">Open public verify page →</a>
+        <div class="hash">SHA-256 anchor: ${inv.hash}</div>
+        <div class="row">
+          <button class="small" onclick="setStatus('${inv.id}','paid')">Mark paid</button>
+          <button class="small ghost" onclick="setStatus('${inv.id}','unpaid')">Mark unpaid</button>
+          <button class="small ghost" onclick="setStatus('${inv.id}','cancelled')">Cancel</button>
+        </div>
+        <div class="row">
+          <input type="number" id="tamper-${inv.id}" placeholder="Tamper demo: type an edited amount" style="max-width:260px">
+          <button class="small ghost" onclick="tamper('${inv.id}')">Check edited copy</button>
+          <span id="tamperResult-${inv.id}"></span>
+        </div>
+      </div>
+    </div>`).join('');
+}
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function setStatus(id, status) {
+  await fetch(`/api/invoices/${id}/status`, { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify({status}) });
+  load();
+}
+
+async function tamper(id) {
+  const amount = Number(document.getElementById('tamper-' + id).value);
+  const el = document.getElementById('tamperResult-' + id);
+  if (!amount) { el.textContent = 'Enter an amount first'; return; }
+  const r = await (await fetch(`/api/invoices/${id}/tamper-check`, {
+    method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({amount})
+  })).json();
+  el.innerHTML = r.match
+    ? '<span class="result-ok">✅ Hash matches — genuine, unedited</span>'
+    : '<span class="result-bad">🚨 Hash mismatch — this copy was edited!</span>';
+}
+
+$('#createForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const body = Object.fromEntries(new FormData(e.target));
+  const res = await fetch('/api/invoices', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+  const data = await res.json();
+  $('#createMsg').textContent = res.ok ? `Created ${data.invoiceNo} — QR is below. Scan it to verify.` : ('Error: ' + data.error);
+  if (res.ok) { e.target.reset(); document.querySelector('[name=date]').value = new Date().toISOString().slice(0,10); load(); }
+});
+
+$('#csvFile').addEventListener('change', async (e) => {
+  if (e.target.files[0]) $('#csvText').value = await e.target.files[0].text();
+});
+$('#importBtn').addEventListener('click', async () => {
+  const res = await fetch('/api/import', { method:'POST', headers:{'Content-Type':'text/csv'}, body: $('#csvText').value });
+  const data = await res.json();
+  $('#importMsg').textContent = res.ok ? `Imported ${data.created} invoice(s)` + (data.errors.length ? `, ${data.errors.length} row error(s)` : '') : ('Error: ' + data.error);
+  load();
+});
+
+load();
+</script>
+</body>
+</html>
